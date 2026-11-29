@@ -17,6 +17,7 @@ API
 - 진행 상태는 서버 메모리에 보관한다. Redis + Celery(작업 큐)가 들어오면 그쪽으로 옮긴다.
 - 처리는 한 번에 하나씩만 돌린다 (README: GPU 를 쓰는 단계가 동시에 돌지 않게).
 """
+import logging
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -24,10 +25,13 @@ from pathlib import Path
 from threading import Lock
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.export_docx import slide_title                # 슬라이드 제목 규칙은 Word 와 같은 함수 하나만 사용
 from common.schema import LectureResult, load_result as load_result_json
 
 ROOT = Path(__file__).resolve().parent.parent          # 프로젝트 맨 위 폴더
@@ -35,6 +39,7 @@ SAMPLE = ROOT / "docs/samples/contract/result.json"
 ALLOWED_DIRS = [ROOT / "data", ROOT / "docs/samples"]   # 이미지로 내보내도 되는 폴더
 
 app = FastAPI(title="강의 영상 요약기")
+log = logging.getLogger("uvicorn.error")              # 서버 터미널에 찍히는 로그 (개발자용)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
@@ -53,6 +58,15 @@ def minutes(sec: float) -> str:
 
 templates.env.filters["clock"] = clock                 # 템플릿에서 {{ 95.3 | clock }} -> 1:35
 templates.env.filters["minutes"] = minutes
+
+# ------------------------------------------------------------ 오류 안내 페이지
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if request.url.path.startswith(("/api/", "/files/")):          # 프로그램이 읽는 주소는 JSON 그대로
+        return await http_exception_handler(request, exc)
+    return templates.TemplateResponse(request, "error.html",
+                                      {"code": exc.status_code, "message": exc.detail}, status_code=exc.status_code)
+
 
 # ------------------------------------------------------------ 백그라운드 작업
 executor = ThreadPoolExecutor(max_workers=1)           # 동시에 1개만 처리
@@ -111,8 +125,7 @@ def _view(result: LectureResult) -> list[dict]:
     rows = []
     for s in result.slides:
         n = notes.get(s.no)
-        title = (s.ocr_text or "").strip().split("\n")[0].strip() or f"슬라이드 {s.no}"
-        rows.append({"slide": s, "title": title,
+        rows.append({"slide": s, "title": slide_title(s.ocr_text, s.no),
                      "transcript": n.transcript if n else "", "summary": n.summary if n else ""})
     return rows
 
@@ -134,16 +147,23 @@ def sample(request: Request):
     return _render_lecture(request, load_result_json(str(SAMPLE)), is_sample=True)
 
 
+def _load_saved(video_id: str) -> LectureResult:
+    """DB(#8 저장 모듈)에서 강의를 꺼낸다. 실패 이유를 사용자가 알 수 있는 안내로 바꿔서 던짐"""
+    import psycopg
+    from app.storage import load_result
+    try:
+        return load_result(video_id)
+    except KeyError:
+        raise HTTPException(404, "주소가 바뀌었거나 아직 만들어지지 않은 노트예요.")
+    except psycopg.OperationalError as e:              # DB 가 꺼져 있거나 주소(DATABASE_URL)가 틀림
+        # 진짜 원인은 서버 로그에만 남기고, 화면에는 사용자가 이해할 수 있는 말만 보여줌
+        log.error("DB 연결 실패 (PostgreSQL 이 켜져 있는지, DATABASE_URL 이 맞는지 확인): %s", e)
+        raise HTTPException(503, "잠깐 문제가 생겼어요. 잠시 후 다시 시도해 주세요.")
+
+
 @app.get("/lectures/{video_id}", response_class=HTMLResponse)
 def lecture(request: Request, video_id: str):
-    from app.storage import load_result                # #8 저장 모듈
-    try:
-        result = load_result(video_id)
-    except KeyError:
-        raise HTTPException(404, f"저장된 강의가 없습니다: {video_id}")
-    except NotImplementedError:
-        raise HTTPException(503, "저장 모듈(#8)이 아직 main 에 들어오지 않았습니다.")
-    return _render_lecture(request, result)
+    return _render_lecture(request, _load_saved(video_id))
 
 
 @app.get("/files/{path:path}")
