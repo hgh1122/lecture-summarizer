@@ -86,10 +86,16 @@ def _run_job(job_id: str, url: str):
         from pipeline import process_lecture           # 무거운 모듈이라 실제로 처리할 때 불러옴
         result = process_lecture(url)
         _set_job(job_id, status="done", message="완료", video_id=result.meta.video_id)
-    except NotImplementedError as e:
-        _set_job(job_id, status="failed", message=f"아직 구현되지 않은 단계가 있습니다 ({e})")
-    except Exception as e:                             # 어떤 에러든 화면에 이유를 보여줌
-        _set_job(job_id, status="failed", message=f"{type(e).__name__}: {e}")
+    # 화면에는 쉬운 말만, 진짜 원인은 서버 로그에 (DB 오류 안내와 같은 방식)
+    except NotImplementedError as e:                   # 팀원 모듈이 아직 완성 전
+        log.warning("작업 %s: 아직 구현되지 않은 단계 (%s)", job_id, e)
+        _set_job(job_id, status="failed", message="아직 준비 중인 단계가 있어서 노트를 만들 수 없어요.")
+    except ImportError as e:                           # 라이브러리가 설치 안 됨 (예: faster-whisper)
+        log.error("작업 %s: 라이브러리 없음 → pip install -r requirements.txt 확인 (%s)", job_id, e)
+        _set_job(job_id, status="failed", message="서버 설정에 문제가 있어 노트를 만들 수 없어요. 잠시 후 다시 시도해 주세요.")
+    except Exception:                                  # 그 밖의 모든 오류 (다운로드 실패 등)
+        log.exception("작업 %s 실패 (url=%s)", job_id, url)   # 전체 에러 내용을 로그에
+        _set_job(job_id, status="failed", message="노트를 만드는 중에 문제가 생겼어요. 링크가 맞는지 확인하고 다시 시도해 주세요.")
 
 
 class JobRequest(BaseModel):
