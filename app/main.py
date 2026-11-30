@@ -12,6 +12,8 @@ API
     POST /api/jobs              {"url": "..."} -> 처리 시작, job_id 반환
     GET  /api/jobs/{job_id}     진행 상태 조회 (화면이 몇 초마다 물어봄 = 폴링)
     GET  /files/{path}          슬라이드 이미지 (data/, docs/samples/ 아래만 허용)
+    GET  /sample/docx           샘플 노트 Word 다운로드
+    GET  /lectures/{video_id}/docx  저장된 강의 Word 다운로드 (#27)
 
 1단계 메모
 - 진행 상태는 서버 메모리에 보관한다. Redis + Celery(작업 큐)가 들어오면 그쪽으로 옮긴다.
@@ -19,6 +21,7 @@ API
 """
 import logging
 import os
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -137,8 +140,9 @@ def _view(result: LectureResult) -> list[dict]:
 
 
 def _render_lecture(request: Request, result: LectureResult, is_sample: bool = False):
+    docx_url = "/sample/docx" if is_sample else f"/lectures/{result.meta.video_id}/docx"
     return templates.TemplateResponse(request, "lecture.html", {
-        "result": result, "rows": _view(result), "is_sample": is_sample,
+        "result": result, "rows": _view(result), "is_sample": is_sample, "docx_url": docx_url,
     })
 
 
@@ -170,6 +174,30 @@ def _load_saved(video_id: str) -> LectureResult:
 @app.get("/lectures/{video_id}", response_class=HTMLResponse)
 def lecture(request: Request, video_id: str):
     return _render_lecture(request, _load_saved(video_id))
+
+
+# ------------------------------------------------------------ Word 다운로드 (#27)
+def _docx_response(result: LectureResult) -> FileResponse:
+    """LectureResult -> Word 파일을 만들어 다운로드로 보냄 (파일은 data/<video_id>/ 아래, git 에 안 올라감)"""
+    from app.export_docx import export_docx
+    path = export_docx(result, str(ROOT / "data" / result.meta.video_id / "lecture_notes.docx"))
+    # 받을 때 파일 이름 = 강의 제목 (파일 이름에 못 쓰는 글자 \ / : * ? " < > | 는 _ 로 바꿈)
+    name = re.sub(r'[\\/:*?"<>|]', "_", result.meta.title or result.meta.video_id).strip() or "lecture_notes"
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{name}.docx",
+    )
+
+
+@app.get("/sample/docx")
+def sample_docx():
+    return _docx_response(load_result_json(str(SAMPLE)))
+
+
+@app.get("/lectures/{video_id}/docx")
+def lecture_docx(video_id: str):
+    return _docx_response(_load_saved(video_id))      # DB 오류·없는 강의는 _load_saved 가 안내 페이지로
 
 
 @app.get("/files/{path:path}")
