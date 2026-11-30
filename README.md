@@ -152,7 +152,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-**Please note:** modules are under active development. Each module can be developed and tested on its own with the sample data in `docs/samples/contract/`. Check that the samples match the contract with `python -m common.schema`.
+**Please note:** modules are under active development. Each module can be developed and tested on its own with the sample data in `docs/samples/contract/`. Check that the samples match the contract with `python -m common.schema`. End-to-end test results are in [docs/integration-test.md](docs/integration-test.md).
 
 ## Project layout
 
@@ -165,7 +165,8 @@ lecture-summarizer/
 ├─ docs/
 │  ├─ images/         figures used in this README
 │  ├─ samples/        sample input/output for each module boundary
-│  └─ interface.md    detailed data format
+│  ├─ interface.md    detailed data format
+│  └─ integration-test.md  stage-1 integration test results and issues found
 ├─ data/              downloaded videos and results (not tracked by git)
 └─ requirements.txt
 ```
@@ -374,7 +375,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-**참고:** 각 모듈은 개발 중입니다. 모든 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발하고 테스트할 수 있습니다. 샘플이 데이터 계약과 맞는지는 `python -m common.schema`로 확인합니다.
+**참고:** 각 모듈은 개발 중입니다. 모든 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발하고 테스트할 수 있습니다. 샘플이 데이터 계약과 맞는지는 `python -m common.schema`로 확인합니다. 전체 실행 결과는 [docs/integration-test.md](docs/integration-test.md)에 있습니다.
 
 ## 폴더 구조
 
@@ -387,7 +388,8 @@ lecture-summarizer/
 ├─ docs/
 │  ├─ images/         README에 쓰인 그림
 │  ├─ samples/        모듈 경계별 샘플 입출력
-│  └─ interface.md    데이터 형식 상세 설명
+│  ├─ interface.md    데이터 형식 상세 설명
+│  └─ integration-test.md  1단계 통합 테스트 결과와 발견한 문제
 ├─ data/              내려받은 영상과 결과물 (git 관리 대상 아님)
 └─ requirements.txt
 ```
