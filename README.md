@@ -142,6 +142,25 @@ A Celery task wraps this function and records progress in Redis after each step.
 - [Ollama](https://ollama.com/) with a Korean-capable model, e.g. `ollama pull qwen2.5:7b`
 - A GPU is recommended. CPU works with smaller models (`whisper small`, 3B LLM), just slower.
 
+**PostgreSQL** (results are stored in database `opensw`, user `opensw`, password `opensw`, port 5432 — change with the `DATABASE_URL` environment variable)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Ubuntu without Docker:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Windows without Docker (installed as a service that starts automatically):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Check: `python -m app.storage` prints `원본과 동일: True`.
+- Without a database the pipeline still keeps its result in `data/<video_id>/result.json`, and the web viewer opens it from there.
+
 **Setup**
 
 ```bash
@@ -363,6 +382,25 @@ Celery 작업이 이 함수를 감싸고, 단계가 끝날 때마다 Redis에 �
 - Docker (PostgreSQL, Redis, Nginx를 로컬에서 띄울 때만 사용)
 - [Ollama](https://ollama.com/)와 한국어를 지원하는 모델 (예: `ollama pull qwen2.5:7b`)
 - GPU 권장. GPU가 없으면 작은 모델(`whisper small`, 3B LLM)로 동작하지만 느립니다.
+
+**PostgreSQL** (결과는 DB `opensw`, 사용자 `opensw`, 비밀번호 `opensw`, 포트 5432에 저장. 바꾸려면 `DATABASE_URL` 환경변수 사용)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Docker 없이 Ubuntu:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Docker 없이 Windows (서비스로 설치되어 자동 실행):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- 확인: `python -m app.storage` → `원본과 동일: True`
+- DB가 없어도 처리 결과는 `data/<영상ID>/result.json`에 남고, 웹 화면은 거기서 노트를 엽니다.
 
 **설치**
 
