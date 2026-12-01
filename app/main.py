@@ -26,6 +26,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -105,11 +106,36 @@ class JobRequest(BaseModel):
     url: str
 
 
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+def youtube_id(url: str) -> str | None:
+    """유튜브 영상 링크면 영상 ID(11글자)를, 아니면 None 을 돌려준다 (#29)
+
+    통과: https://www.youtube.com/watch?v=ID, https://youtu.be/ID, .../shorts/ID, .../live/ID, .../embed/ID
+    거절: 유튜브가 아닌 주소, 재생목록만 있는 주소, 영상 ID 가 없는 주소
+    """
+    try:
+        u = urlparse(url.strip())
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or (u.hostname or "").lower() not in YOUTUBE_HOSTS:
+        return None
+    if u.hostname == "youtu.be":                                   # youtu.be/<ID>
+        vid = u.path.lstrip("/").split("/")[0]
+    elif u.path == "/watch":                                       # youtube.com/watch?v=<ID>
+        vid = parse_qs(u.query).get("v", [""])[0]
+    else:                                                          # /shorts/<ID>, /live/<ID>, /embed/<ID>
+        parts = u.path.strip("/").split("/")
+        vid = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed") else ""
+    return vid if re.fullmatch(r"[\w-]{11}", vid) else None
+
+
 @app.post("/api/jobs")
 def create_job(req: JobRequest):
     url = req.url.strip()
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(400, "유튜브 링크(http/https)를 입력해 주세요.")
+    if youtube_id(url) is None:                        # 다운로드까지 가지 않고 입력 단계에서 바로 거절
+        raise HTTPException(400, "유튜브 영상 링크를 넣어 주세요. (youtube.com 또는 youtu.be 주소)")
     job_id = uuid.uuid4().hex[:12]
     with jobs_lock:
         waiting = sum(j["status"] in ("queued", "running") for j in jobs.values())
@@ -159,13 +185,12 @@ def sample(request: Request):
 
 def _load_saved(video_id: str) -> LectureResult:
     """DB(#8 저장 모듈)에서 강의를 꺼낸다. 실패 이유를 사용자가 알 수 있는 안내로 바꿔서 던짐"""
-    import psycopg
-    from app.storage import load_result
+    from app.storage import StorageUnavailable, load_result
     try:
-        return load_result(video_id)
+        return load_result(video_id)                  # DB -> 안 되면 data/<id>/result.json (#26)
     except KeyError:
         raise HTTPException(404, "주소가 바뀌었거나 아직 만들어지지 않은 노트예요.")
-    except psycopg.OperationalError as e:              # DB 가 꺼져 있거나 주소(DATABASE_URL)가 틀림
+    except StorageUnavailable as e:                   # DB 도 안 되고 백업 파일도 없음
         # 진짜 원인은 서버 로그에만 남기고, 화면에는 사용자가 이해할 수 있는 말만 보여줌
         log.error("DB 연결 실패 (PostgreSQL 이 켜져 있는지, DATABASE_URL 이 맞는지 확인): %s", e)
         raise HTTPException(503, "잠깐 문제가 생겼어요. 잠시 후 다시 시도해 주세요.")

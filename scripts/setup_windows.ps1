@@ -17,7 +17,7 @@ $Root = Split-Path -Parent $PSScriptRoot          # 프로젝트 최상위 폴�
 Set-Location $Root
 $env:PYTHONUTF8 = "1"                             # 한글 경로 · 출력 인코딩 오류 방지
 
-$PgSuperPassword = "postgres"                     # 이 스크립트가 PostgreSQL을 새로 설치할 때 쓰는 관리자 비밀번호
+$PgSuperPassword = "opensw"                       # PostgreSQL 관리자 비밀번호 (README 직접 설치 방법과 동일)
 $DbUrl = "postgresql://opensw:opensw@localhost:5432/opensw"
 
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
@@ -118,8 +118,9 @@ else {
     }
     $psql = Find-Psql
     if (-not $psql) { Fail "PostgreSQL 설치 확인 실패. 터미널을 새로 열고 다시 실행하세요." }
-    if ($NewPostgres) { $env:PGPASSWORD = $PgSuperPassword }
-    else {
+    $env:PGPASSWORD = $PgSuperPassword
+    & $psql -w -U postgres -h localhost -tAc "SELECT 1" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0 -and -not $NewPostgres) {
         Write-Host "  PostgreSQL 관리자(postgres) 비밀번호를 입력하세요. (설치할 때 정한 비밀번호)"
         $sec = Read-Host "  비밀번호" -AsSecureString
         $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
@@ -160,8 +161,8 @@ if ($LASTEXITCODE -ne 0) { Warn "모델 미리 받기 실패. 첫 실행 때 자
 Step "6/6 점검"
 & $py -m common.schema | Out-Null
 if ($LASTEXITCODE -eq 0) { Ok "샘플 데이터 형식" } else { Fail "python -m common.schema 실패" }
-& $py -m app.storage | Out-Null
-if ($LASTEXITCODE -eq 0) { Ok "DB 저장 · 조회" } else { Fail "python -m app.storage 실패" }
+$check = & $py -m app.storage 2>&1 | Out-String
+if ($check -match "True") { Ok "DB 저장 · 조회" } else { Write-Host $check; Fail "DB 저장 · 조회 점검 실패" }
 
 Write-Host "`n설치 완료!" -ForegroundColor Green
 Write-Host "  웹 화면 실행:   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_web.ps1"

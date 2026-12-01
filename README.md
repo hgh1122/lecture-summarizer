@@ -180,6 +180,25 @@ uvicorn app.main:app          # http://127.0.0.1:8000
 | `WHISPER_COMPUTE_TYPE` | `auto` (`int8` after setup) | `int8`, `float16`, ... |
 | `WHISPER_MODEL` | `auto` (`small` after setup) | `small`, `medium`, ... |
 
+**PostgreSQL manual install** (only if you skip the setup script; results are stored in database `opensw`, user `opensw`, password `opensw`, port 5432 — change with the `DATABASE_URL` environment variable)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Ubuntu without Docker:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Windows without Docker (installed as a service that starts automatically):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Check: `python -m app.storage` prints `원본과 동일: True`.
+- Without a database the pipeline still keeps its result in `data/<video_id>/result.json`, and the web viewer opens it from there.
+
 Each module can still be developed on its own with the sample data in `docs/samples/contract/` (`python -m common.schema`).
 
 ## Project layout
@@ -436,9 +455,9 @@ uvicorn app.main:app          # http://127.0.0.1:8000
 | 증상 | 원인 · 해결 |
 |---|---|
 | `ModuleNotFoundError: No module named 'video'` 등 | 프로젝트 최상위 폴더(`lecture-summarizer`)에서 실행해야 합니다 |
-| `cublas64_12.dll` 없음 / `float16` 미지원 | GPU 설정 문제입니다. 설치 스크립트를 실행하면 CPU로 설정됩니다 (#25) |
+| `cublas64_12.dll` 없음 / `float16` 미지원 | GPU 설정 문제입니다. 지금은 자동으로 CPU로 전환되고(#25), 설치 스크립트도 CPU로 설정합니다 |
 | `No module named 'psycopg'` | `.venv`가 아닌 다른 파이썬으로 실행했습니다. `.\.venv\Scripts\python.exe`로 실행하세요 |
-| DB 연결 실패 | Windows 서비스에서 `postgresql-x64-17`이 실행 중인지 확인하세요 |
+| DB 연결 실패 | Windows 서비스에서 `postgresql-x64-17`이 실행 중인지 확인하세요. DB가 꺼져 있어도 결과는 `data/<영상ID>/result.json`에 남습니다 (#26) |
 | 처음 실행이 멈춘 것 같음 | 모델을 내려받는 중입니다 (설치 스크립트가 미리 받아 둠) |
 | 입력칸에 `127.0.0.1:8000/...` 주소 입력 | 유튜브 링크만 넣을 수 있습니다 (#29) |
 
@@ -450,6 +469,25 @@ uvicorn app.main:app          # http://127.0.0.1:8000
 | `WHISPER_DEVICE` | `auto` (설치 후 `cpu`) | `cpu` 또는 `cuda` |
 | `WHISPER_COMPUTE_TYPE` | `auto` (설치 후 `int8`) | `int8`, `float16` 등 |
 | `WHISPER_MODEL` | `auto` (설치 후 `small`) | `small`, `medium` 등 |
+
+**PostgreSQL 직접 설치** (설치 스크립트를 쓰지 않을 때만. 결과는 DB `opensw`, 사용자 `opensw`, 비밀번호 `opensw`, 포트 5432에 저장. 바꾸려면 `DATABASE_URL` 환경변수 사용)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Docker 없이 Ubuntu:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Docker 없이 Windows (서비스로 설치되어 자동 실행):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- 확인: `python -m app.storage` → `원본과 동일: True`
+- DB가 없어도 처리 결과는 `data/<영상ID>/result.json`에 남고, 웹 화면은 거기서 노트를 엽니다.
 
 각 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발 · 테스트할 수 있습니다 (`python -m common.schema`).
 
