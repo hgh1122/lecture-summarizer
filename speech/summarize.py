@@ -1,10 +1,14 @@
 """[B] 강의 요약 모듈 — V4.2-Stable."""
 
+from __future__ import annotations
+
 import os
 import json
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
-import ollama
+if TYPE_CHECKING:
+    import ollama
 
 from common.schema import Note, Slide
 
@@ -666,18 +670,9 @@ def _add_keywords(
             result.append(replace(note))
             continue
 
-        try:
-            keywords = _extract_keywords(
-                client, model, note.summary, num_ctx
-            )
-
-        except Exception as exc:
-            print(
-                f"[KEYWORDS] Slide {note.slide_no}: "
-                f"Failed: {exc}"
-            )
-
-            keywords = []
+        keywords = _extract_keywords(
+            client, model, note.summary, num_ctx
+        )
 
         result.append(
             replace(note, keywords=keywords)
@@ -732,9 +727,35 @@ def summarize(
             for slide in slides
         ], ""
 
+    try:
+        return _summarize_with_ollama(
+            slides, note_map
+        )
+
+    except Exception as exc:
+        print(
+            "[SUMMARY] Warning: 요약 생략 "
+            f"({type(exc).__name__}: {exc})"
+        )
+
+        print(
+            "[SUMMARY] Original notes preserved"
+        )
+
+        return notes, ""
+
+
+def _summarize_with_ollama(
+    slides: list[Slide],
+    note_map: dict[int, Note],
+) -> tuple[list[Note], str]:
+    """Ollama 사용이 가능한 경우에만 요약을 수행한다."""
+
+    import ollama
+
     model = os.getenv(
         "OLLAMA_MODEL",
-        "qwen2.5:14b"
+        "qwen2.5:7b"
     )
 
     host = os.getenv(
@@ -764,6 +785,11 @@ def summarize(
         host=host,
         timeout=timeout
     )
+
+    print(f"[SUMMARY] Checking Ollama model: {model}")
+
+    # 서버 연결 및 지정된 모델의 설치 여부 확인
+    client.show(model)
 
     summarized = []
 
