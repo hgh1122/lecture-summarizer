@@ -26,6 +26,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -105,11 +106,36 @@ class JobRequest(BaseModel):
     url: str
 
 
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+def youtube_id(url: str) -> str | None:
+    """유튜브 영상 링크면 영상 ID(11글자)를, 아니면 None 을 돌려준다 (#29)
+
+    통과: https://www.youtube.com/watch?v=ID, https://youtu.be/ID, .../shorts/ID, .../live/ID, .../embed/ID
+    거절: 유튜브가 아닌 주소, 재생목록만 있는 주소, 영상 ID 가 없는 주소
+    """
+    try:
+        u = urlparse(url.strip())
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or (u.hostname or "").lower() not in YOUTUBE_HOSTS:
+        return None
+    if u.hostname == "youtu.be":                                   # youtu.be/<ID>
+        vid = u.path.lstrip("/").split("/")[0]
+    elif u.path == "/watch":                                       # youtube.com/watch?v=<ID>
+        vid = parse_qs(u.query).get("v", [""])[0]
+    else:                                                          # /shorts/<ID>, /live/<ID>, /embed/<ID>
+        parts = u.path.strip("/").split("/")
+        vid = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed") else ""
+    return vid if re.fullmatch(r"[\w-]{11}", vid) else None
+
+
 @app.post("/api/jobs")
 def create_job(req: JobRequest):
     url = req.url.strip()
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(400, "유튜브 링크(http/https)를 입력해 주세요.")
+    if youtube_id(url) is None:                        # 다운로드까지 가지 않고 입력 단계에서 바로 거절
+        raise HTTPException(400, "유튜브 영상 링크를 넣어 주세요. (youtube.com 또는 youtu.be 주소)")
     job_id = uuid.uuid4().hex[:12]
     with jobs_lock:
         waiting = sum(j["status"] in ("queued", "running") for j in jobs.values())
