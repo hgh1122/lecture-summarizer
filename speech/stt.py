@@ -1,5 +1,6 @@
 """[B] 음성 인식 모듈 (#6)"""
 
+import gc
 import math
 import os
 from pathlib import Path
@@ -16,47 +17,173 @@ DEVICE = os.getenv("WHISPER_DEVICE", "auto")
 COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "auto")
 
 _model = None
+_model_config = None
 
 
-def _get_model():
-    """Whisper 모델을 최초 한 번만 로딩한다."""
-    global _model
+def _candidate_configs():
+    """현재 실행 환경에 맞는 Whisper 설정 후보를 생성한다."""
 
-    if _model is None:
-        device = DEVICE
-        compute_type = COMPUTE_TYPE
+    if DEVICE not in ("auto", "cuda", "cpu"):
+        raise ValueError(f"Unsupported Whisper device: {DEVICE}")
 
-        # GPU가 있으면 CUDA, 없으면 CPU 사용
-        if device == "auto":
-            device = (
+    known_compute_types = {
+        "auto", "default", "int8", "int8_float32",
+        "int8_float16", "int8_bfloat16", "int16",
+        "float16", "bfloat16", "float32",
+    }
+
+    if COMPUTE_TYPE not in known_compute_types:
+        raise ValueError(
+            f"Unsupported compute type: {COMPUTE_TYPE}"
+        )
+
+    candidates = []
+
+    def add(device, compute_type):
+        size = MODEL_SIZE
+
+        if size == "auto":
+            size = "medium" if device == "cuda" else "small"
+
+        config = (size, device, compute_type)
+
+        if config not in candidates:
+            candidates.append(config)
+
+    # CPU가 명시된 경우 CUDA를 검사하지 않는다.
+    if DEVICE == "cpu":
+        add(
+            "cpu",
+            "int8" if COMPUTE_TYPE == "auto" else COMPUTE_TYPE,
+        )
+        return candidates
+
+    # CUDA 장치 및 지원 정밀도 확인
+    supported = set()
+
+    try:
+        count = ctranslate2.get_cuda_device_count()
+
+        print(f"[STT] CUDA devices: {count}")
+
+        if count > 0:
+            supported = ctranslate2.get_supported_compute_types(
                 "cuda"
-                if ctranslate2.get_cuda_device_count() > 0
-                else "cpu"
             )
 
-        # 실행 장치에 따른 연산 정밀도 설정
-        if compute_type == "auto":
-            compute_type = (
-                "float16" if device == "cuda" else "int8"
+            print(
+                "[STT] CUDA supported compute types: "
+                + ", ".join(sorted(supported))
             )
+        else:
+            print("[STT] No CUDA device available")
 
-        # 실행 장치에 따른 기본 모델 선택
-        model_size = MODEL_SIZE
-        if model_size == "auto":
-            model_size = "medium" if device == "cuda" else "small"
+    except (RuntimeError, ValueError, OSError) as exc:
+        print(f"[STT] CUDA availability check failed: {exc}")
+        supported = set()
+
+    if supported:
+
+        preferred = (
+            "float16"
+            if COMPUTE_TYPE == "auto"
+            else COMPUTE_TYPE
+        )
+
+        for precision in dict.fromkeys((preferred, "int8")):
+
+            if precision == "default" or precision in supported:
+                add("cuda", precision)
+            else:
+                print(
+                    f"[STT] Skipping cuda/{precision}: "
+                    "unsupported compute type"
+                )
+
+    # GPU가 없거나 GPU 실행에 실패한 경우를 위한 대체 설정
+    add("cpu", "int8")
+
+    return candidates
+
+
+def _clear_model():
+    """사용하지 않는 Whisper 모델의 참조를 해제한다."""
+
+    global _model, _model_config
+
+    _model = None
+    _model_config = None
+
+    gc.collect()
+
+
+def _get_model(config):
+    """실행 설정이 동일하면 기존 Whisper 모델을 재사용한다."""
+
+    global _model, _model_config
+
+    if _model is None or _model_config != config:
+
+        _clear_model()
+
+        size, device, compute_type = config
 
         print(
-            f"[STT] Loading Whisper: {model_size}, "
+            f"[STT] Loading Whisper: {size}, "
             f"device={device}, compute_type={compute_type}"
         )
 
         _model = WhisperModel(
-            model_size,
+            size,
             device=device,
             compute_type=compute_type,
         )
 
+        _model_config = config
+
+    else:
+        print(f"[STT] Reusing Whisper: {config}")
+
     return _model
+
+
+def _is_gpu_error(exc):
+    """GPU 실행과 관련된 오류를 일반 입력 오류와 구분한다."""
+
+    message = str(exc).lower()
+
+    markers = (
+        "cublas",
+        "cudnn",
+        "libcuda",
+        "cuda error",
+        "cuda failed",
+        "cuda runtime",
+        "cuda driver",
+        "cuda device",
+        "cuda initialization",
+        "cuda inference",
+        "cuda support",
+        "not compiled with cuda",
+        "out of memory",
+        "no kernel image",
+        "invalid device ordinal",
+    )
+
+    if any(marker in message for marker in markers):
+        return True
+
+    if "compute type" in message:
+        return any(
+            marker in message
+            for marker in (
+                "not support",
+                "unsupported",
+                "not efficient",
+            )
+        )
+
+    return False
 
 
 def transcribe(
@@ -80,7 +207,76 @@ def transcribe(
             f"Audio file not found: {audio_path}"
         )
 
-    model = _get_model()
+    # 이전 실행에서 CPU 전환에 성공했다면 재사용한다.
+    if _model_config is not None and _model_config[1] == "cpu":
+        candidates = [_model_config]
+    else:
+        candidates = _candidate_configs()
+
+        if _model_config in candidates:
+            candidates = candidates[
+                candidates.index(_model_config):
+            ]
+
+    for index, config in enumerate(candidates):
+
+        try:
+            results = _transcribe_once(
+                audio_path, language, config
+            )
+
+        except (RuntimeError, ValueError, OSError) as exc:
+
+            has_next = index + 1 < len(candidates)
+
+            if (
+                config[1] != "cuda"
+                or not has_next
+                or not _is_gpu_error(exc)
+            ):
+                raise
+
+            print(
+                f"[STT] Failed: {config[1]}/{config[2]}: {exc}"
+            )
+
+        else:
+            backend = getattr(_model, "model", None)
+            actual_compute = getattr(
+                backend, "compute_type", config[2]
+            )
+
+            print(
+                f"[STT] Success: {config[0]}, "
+                f"device={config[1]}, "
+                f"compute_type={actual_compute}, "
+                f"segments={len(results)}"
+            )
+
+            return results
+
+        # 실패한 시도의 모델과 부분 발화 결과를 폐기한다.
+        _clear_model()
+
+        next_config = candidates[index + 1]
+
+        print(
+            f"[STT] Fallback -> {next_config[0]}, "
+            f"device={next_config[1]}, "
+            f"compute_type={next_config[2]}"
+        )
+
+    raise RuntimeError("All Whisper configurations failed")
+
+
+def _transcribe_once(
+    audio_path: str,
+    language: str,
+    config: tuple[str, str, str],
+) -> list[Segment]:
+    """하나의 실행 설정으로 전체 음성 인식을 수행한다."""
+
+    model = _get_model(config)
 
     segments, info = model.transcribe(
         audio_path,
