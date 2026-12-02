@@ -199,7 +199,7 @@ uvicorn app.main:app          # http://127.0.0.1:8000
 - Check: `python -m app.storage` prints `원본과 동일: True`.
 - Without a database the pipeline still keeps its result in `data/<video_id>/result.json`, and the web viewer opens it from there.
 
-Each module can still be developed on its own with the sample data in `docs/samples/contract/` (`python -m common.schema`).
+Each module can still be developed on its own with the sample data in `docs/samples/contract/` (`python -m common.schema`). End-to-end test results are in [docs/integration-test.md](docs/integration-test.md).
 
 ## Project layout
 
@@ -212,7 +212,8 @@ lecture-summarizer/
 ├─ docs/
 │  ├─ images/         figures used in this README
 │  ├─ samples/        sample input/output for each module boundary
-│  └─ interface.md    detailed data format
+│  ├─ interface.md    detailed data format
+│  └─ integration-test.md  stage-1 integration test results and issues found
 ├─ scripts/           Windows setup and run scripts
 ├─ data/              downloaded videos and results (not tracked by git)
 └─ requirements.txt
@@ -489,7 +490,7 @@ uvicorn app.main:app          # http://127.0.0.1:8000
 - 확인: `python -m app.storage` → `원본과 동일: True`
 - DB가 없어도 처리 결과는 `data/<영상ID>/result.json`에 남고, 웹 화면은 거기서 노트를 엽니다.
 
-각 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발 · 테스트할 수 있습니다 (`python -m common.schema`).
+각 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발 · 테스트할 수 있습니다 (`python -m common.schema`). 전체 실행 결과는 [docs/integration-test.md](docs/integration-test.md)에 있습니다.
 
 ## 폴더 구조
 
@@ -502,7 +503,8 @@ lecture-summarizer/
 ├─ docs/
 │  ├─ images/         README에 쓰인 그림
 │  ├─ samples/        모듈 경계별 샘플 입출력
-│  └─ interface.md    데이터 형식 상세 설명
+│  ├─ interface.md    데이터 형식 상세 설명
+│  └─ integration-test.md  1단계 통합 테스트 결과와 발견한 문제
 ├─ scripts/           Windows 설치 · 실행 스크립트
 ├─ data/              내려받은 영상과 결과물 (git 관리 대상 아님)
 └─ requirements.txt
