@@ -134,25 +134,72 @@ A Celery task wraps this function and records progress in Redis after each step.
 
 ## Getting started
 
-**Requirements**
+### Windows (one command)
 
-- Python 3.11
-- FFmpeg
-- Docker (only to run PostgreSQL, Redis and Nginx locally)
-- [Ollama](https://ollama.com/) with a Korean-capable model, e.g. `ollama pull qwen2.5:7b`
-- A GPU is recommended. CPU works with smaller models (`whisper small`, 3B LLM), just slower.
+Tested on Python 3.11 with the versions pinned in `requirements.txt`. Needs `winget` (built into Windows 10/11).
 
-**Setup**
-
-```bash
+```powershell
 git clone https://github.com/hgh1122/lecture-summarizer.git
 cd lecture-summarizer
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 ```
 
-**Please note:** modules are under active development. Each module can be developed and tested on its own with the sample data in `docs/samples/contract/`. Check that the samples match the contract with `python -m common.schema`. End-to-end test results are in [docs/integration-test.md](docs/integration-test.md).
+The script installs Python 3.11, FFmpeg, Deno and PostgreSQL 17 if missing, creates `.venv`, installs the packages, creates the `opensw` database, sets speech recognition to CPU (`WHISPER_DEVICE=cpu`), downloads the OCR and Whisper models, and checks the database. Running it again is safe.
+
+**Run**
+
+```powershell
+# Web UI -> http://127.0.0.1:8000
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_web.ps1
+
+# Command line
+.\.venv\Scripts\python.exe pipeline.py "https://www.youtube.com/watch?v=9Cu2UfNO-gw"
+```
+
+A 7-minute lecture takes about 5–10 minutes on CPU. Results are stored in PostgreSQL and in `data/<video_id>/`.
+
+### macOS / Linux
+
+Install Python 3.11, FFmpeg and PostgreSQL, then:
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+createuser -P opensw          # password: opensw
+createdb -O opensw opensw
+export WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 WHISPER_MODEL=small
+uvicorn app.main:app          # http://127.0.0.1:8000
+```
+
+**Settings (environment variables)**
+
+| Name | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://opensw:opensw@localhost:5432/opensw` | PostgreSQL address |
+| `WHISPER_DEVICE` | `auto` (`cpu` after setup) | `cpu` or `cuda` |
+| `WHISPER_COMPUTE_TYPE` | `auto` (`int8` after setup) | `int8`, `float16`, ... |
+| `WHISPER_MODEL` | `auto` (`small` after setup) | `small`, `medium`, ... |
+
+**PostgreSQL manual install** (only if you skip the setup script; results are stored in database `opensw`, user `opensw`, password `opensw`, port 5432 — change with the `DATABASE_URL` environment variable)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Ubuntu without Docker:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Windows without Docker (installed as a service that starts automatically):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Check: `python -m app.storage` prints `원본과 동일: True`.
+- Without a database the pipeline still keeps its result in `data/<video_id>/result.json`, and the web viewer opens it from there.
+
+Each module can still be developed on its own with the sample data in `docs/samples/contract/` (`python -m common.schema`). End-to-end test results are in [docs/integration-test.md](docs/integration-test.md).
 
 ## Project layout
 
@@ -167,6 +214,7 @@ lecture-summarizer/
 │  ├─ samples/        sample input/output for each module boundary
 │  ├─ interface.md    detailed data format
 │  └─ integration-test.md  stage-1 integration test results and issues found
+├─ scripts/           Windows setup and run scripts
 ├─ data/              downloaded videos and results (not tracked by git)
 └─ requirements.txt
 ```
@@ -357,25 +405,92 @@ Celery 작업이 이 함수를 감싸고, 단계가 끝날 때마다 Redis에 �
 
 ## 시작하기
 
-**필요한 것**
+### Windows (명령 한 줄 설치)
 
-- Python 3.11
-- FFmpeg
-- Docker (PostgreSQL, Redis, Nginx를 로컬에서 띄울 때만 사용)
-- [Ollama](https://ollama.com/)와 한국어를 지원하는 모델 (예: `ollama pull qwen2.5:7b`)
-- GPU 권장. GPU가 없으면 작은 모델(`whisper small`, 3B LLM)로 동작하지만 느립니다.
+Python 3.11과 `requirements.txt`에 고정한 버전으로 테스트했습니다. `winget`(Windows 10/11 기본 포함)이 필요합니다.
 
-**설치**
-
-```bash
+```powershell
 git clone https://github.com/hgh1122/lecture-summarizer.git
 cd lecture-summarizer
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 ```
 
-**참고:** 각 모듈은 개발 중입니다. 모든 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발하고 테스트할 수 있습니다. 샘플이 데이터 계약과 맞는지는 `python -m common.schema`로 확인합니다. 전체 실행 결과는 [docs/integration-test.md](docs/integration-test.md)에 있습니다.
+스크립트가 하는 일:
+
+1. Python 3.11, FFmpeg, Deno 설치 (이미 있으면 건너뜀)
+2. 가상환경 `.venv` 생성 + 패키지 설치
+3. PostgreSQL 17 설치(없을 때만) + DB 생성 (사용자 · 비밀번호 · DB 모두 `opensw`)
+4. 음성 인식을 CPU로 설정 (`WHISPER_DEVICE=cpu`, GPU 오류 방지)
+5. OCR · 음성 인식 모델 미리 받기 (약 1GB)
+6. DB 저장 · 조회 점검
+
+여러 번 실행해도 안전합니다. 중간에 실패하면 터미널을 새로 열고 다시 실행하세요.
+
+**실행**
+
+```powershell
+# 웹 화면 -> http://127.0.0.1:8000
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_web.ps1
+
+# 터미널에서 바로 실행
+.\.venv\Scripts\python.exe pipeline.py "https://www.youtube.com/watch?v=9Cu2UfNO-gw"
+```
+
+7분짜리 강의 기준 CPU에서 5~10분 정도 걸립니다. 결과는 PostgreSQL과 `data/<영상ID>/` 폴더에 저장됩니다.
+
+### macOS / Linux
+
+Python 3.11, FFmpeg, PostgreSQL을 설치한 뒤:
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+createuser -P opensw          # 비밀번호: opensw
+createdb -O opensw opensw
+export WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 WHISPER_MODEL=small
+uvicorn app.main:app          # http://127.0.0.1:8000
+```
+
+**자주 나는 오류**
+
+| 증상 | 원인 · 해결 |
+|---|---|
+| `ModuleNotFoundError: No module named 'video'` 등 | 프로젝트 최상위 폴더(`lecture-summarizer`)에서 실행해야 합니다 |
+| `cublas64_12.dll` 없음 / `float16` 미지원 | GPU 설정 문제입니다. 지금은 자동으로 CPU로 전환되고(#25), 설치 스크립트도 CPU로 설정합니다 |
+| `No module named 'psycopg'` | `.venv`가 아닌 다른 파이썬으로 실행했습니다. `.\.venv\Scripts\python.exe`로 실행하세요 |
+| DB 연결 실패 | Windows 서비스에서 `postgresql-x64-17`이 실행 중인지 확인하세요. DB가 꺼져 있어도 결과는 `data/<영상ID>/result.json`에 남습니다 (#26) |
+| 처음 실행이 멈춘 것 같음 | 모델을 내려받는 중입니다 (설치 스크립트가 미리 받아 둠) |
+| 입력칸에 `127.0.0.1:8000/...` 주소 입력 | 유튜브 링크만 넣을 수 있습니다 (#29) |
+
+**설정 (환경 변수)**
+
+| 이름 | 기본값 | 설명 |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://opensw:opensw@localhost:5432/opensw` | PostgreSQL 주소 |
+| `WHISPER_DEVICE` | `auto` (설치 후 `cpu`) | `cpu` 또는 `cuda` |
+| `WHISPER_COMPUTE_TYPE` | `auto` (설치 후 `int8`) | `int8`, `float16` 등 |
+| `WHISPER_MODEL` | `auto` (설치 후 `small`) | `small`, `medium` 등 |
+
+**PostgreSQL 직접 설치** (설치 스크립트를 쓰지 않을 때만. 결과는 DB `opensw`, 사용자 `opensw`, 비밀번호 `opensw`, 포트 5432에 저장. 바꾸려면 `DATABASE_URL` 환경변수 사용)
+
+- Docker: `docker run -d --name opensw-db -p 5432:5432 -e POSTGRES_USER=opensw -e POSTGRES_PASSWORD=opensw -e POSTGRES_DB=opensw -v opensw-pgdata:/var/lib/postgresql/data postgres:17`
+- Docker 없이 Ubuntu:
+  ```bash
+  sudo apt install -y postgresql
+  sudo -u postgres psql -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  sudo -u postgres psql -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- Docker 없이 Windows (서비스로 설치되어 자동 실행):
+  ```powershell
+  winget install -e --id PostgreSQL.PostgreSQL.17 --override "--mode unattended --unattendedmodeui none --superpassword opensw --serverport 5432"
+  $env:PGPASSWORD="opensw"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE USER opensw WITH PASSWORD 'opensw';"
+  & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -U postgres -c "CREATE DATABASE opensw OWNER opensw;"
+  ```
+- 확인: `python -m app.storage` → `원본과 동일: True`
+- DB가 없어도 처리 결과는 `data/<영상ID>/result.json`에 남고, 웹 화면은 거기서 노트를 엽니다.
+
+각 모듈은 `docs/samples/contract/`의 샘플 데이터로 따로 개발 · 테스트할 수 있습니다 (`python -m common.schema`). 전체 실행 결과는 [docs/integration-test.md](docs/integration-test.md)에 있습니다.
 
 ## 폴더 구조
 
@@ -390,6 +505,7 @@ lecture-summarizer/
 │  ├─ samples/        모듈 경계별 샘플 입출력
 │  ├─ interface.md    데이터 형식 상세 설명
 │  └─ integration-test.md  1단계 통합 테스트 결과와 발견한 문제
+├─ scripts/           Windows 설치 · 실행 스크립트
 ├─ data/              내려받은 영상과 결과물 (git 관리 대상 아님)
 └─ requirements.txt
 ```

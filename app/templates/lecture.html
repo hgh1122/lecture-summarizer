@@ -21,6 +21,8 @@
   .seg { display: inline-flex; background: var(--bg); border-radius: 10px; padding: 4px; }
   .seg button { appearance: none; border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--text-2); padding: 7px 14px; border-radius: 8px; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--card); color: var(--green-dark); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .download { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--green); color: var(--green-dark); font-weight: 700; font-size: 14px; padding: 9px 14px; border-radius: 10px; }
+  .download:hover { background: var(--green-soft); text-decoration: none; }
   .keys { font-size: 13px; color: var(--text-2); margin-left: auto; }
   kbd { font: inherit; font-size: 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--card); }
 
@@ -110,6 +112,10 @@
         <button type="button" data-mode="summary" aria-pressed="true">요약 위주</button>
         <button type="button" data-mode="full" aria-pressed="false">원문 펼치기</button>
       </div>
+      <a class="download" id="download" href="{{ docx_url }}" download>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Word로 내려받기
+      </a>
       <span class="keys"><kbd>←</kbd> <kbd>→</kbd> 슬라이드 이동</span>
     </div>
   </div>
@@ -250,7 +256,10 @@ document.querySelectorAll(".copy").forEach((b) => b.addEventListener("click", as
   catch { toast("복사하지 못했어요. 글자를 직접 선택해 복사해 주세요."); }
 }));
 
-// 6) 슬라이드 크게 보기 (이전/다음, ← → 키, 바깥 누르면 닫기)
+// 6) Word 내려받기: 누르면 알림 (파일은 브라우저가 내려받음)
+$("download").addEventListener("click", () => toast("Word 파일을 만드는 중이에요. 잠시 후 다운로드가 시작돼요"));
+
+// 7) 슬라이드 크게 보기 (이전/다음, ← → 키, 바깥 누르면 닫기)
 const shots = [...document.querySelectorAll(".shot")];
 let zi = 0;
 function zoomShow(i) { zi = i; $("zoom-img").src = shots[i].dataset.src; $("zoom-img").alt = shots[i].dataset.title; $("zoom-title").textContent = shots[i].dataset.title; }

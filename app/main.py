@@ -12,6 +12,8 @@ API
     POST /api/jobs              {"url": "..."} -> 처리 시작, job_id 반환
     GET  /api/jobs/{job_id}     진행 상태 조회 (화면이 몇 초마다 물어봄 = 폴링)
     GET  /files/{path}          슬라이드 이미지 (data/, docs/samples/ 아래만 허용)
+    GET  /sample/docx           샘플 노트 Word 다운로드
+    GET  /lectures/{video_id}/docx  저장된 강의 Word 다운로드 (#27)
 
 1단계 메모
 - 진행 상태는 서버 메모리에 보관한다. Redis + Celery(작업 큐)가 들어오면 그쪽으로 옮긴다.
@@ -19,10 +21,12 @@ API
 """
 import logging
 import os
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -102,11 +106,36 @@ class JobRequest(BaseModel):
     url: str
 
 
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
+
+
+def youtube_id(url: str) -> str | None:
+    """유튜브 영상 링크면 영상 ID(11글자)를, 아니면 None 을 돌려준다 (#29)
+
+    통과: https://www.youtube.com/watch?v=ID, https://youtu.be/ID, .../shorts/ID, .../live/ID, .../embed/ID
+    거절: 유튜브가 아닌 주소, 재생목록만 있는 주소, 영상 ID 가 없는 주소
+    """
+    try:
+        u = urlparse(url.strip())
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or (u.hostname or "").lower() not in YOUTUBE_HOSTS:
+        return None
+    if u.hostname == "youtu.be":                                   # youtu.be/<ID>
+        vid = u.path.lstrip("/").split("/")[0]
+    elif u.path == "/watch":                                       # youtube.com/watch?v=<ID>
+        vid = parse_qs(u.query).get("v", [""])[0]
+    else:                                                          # /shorts/<ID>, /live/<ID>, /embed/<ID>
+        parts = u.path.strip("/").split("/")
+        vid = parts[1] if len(parts) >= 2 and parts[0] in ("shorts", "live", "embed") else ""
+    return vid if re.fullmatch(r"[\w-]{11}", vid) else None
+
+
 @app.post("/api/jobs")
 def create_job(req: JobRequest):
     url = req.url.strip()
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(400, "유튜브 링크(http/https)를 입력해 주세요.")
+    if youtube_id(url) is None:                        # 다운로드까지 가지 않고 입력 단계에서 바로 거절
+        raise HTTPException(400, "유튜브 영상 링크를 넣어 주세요. (youtube.com 또는 youtu.be 주소)")
     job_id = uuid.uuid4().hex[:12]
     with jobs_lock:
         waiting = sum(j["status"] in ("queued", "running") for j in jobs.values())
@@ -137,8 +166,9 @@ def _view(result: LectureResult) -> list[dict]:
 
 
 def _render_lecture(request: Request, result: LectureResult, is_sample: bool = False):
+    docx_url = "/sample/docx" if is_sample else f"/lectures/{result.meta.video_id}/docx"
     return templates.TemplateResponse(request, "lecture.html", {
-        "result": result, "rows": _view(result), "is_sample": is_sample,
+        "result": result, "rows": _view(result), "is_sample": is_sample, "docx_url": docx_url,
     })
 
 
@@ -155,13 +185,12 @@ def sample(request: Request):
 
 def _load_saved(video_id: str) -> LectureResult:
     """DB(#8 저장 모듈)에서 강의를 꺼낸다. 실패 이유를 사용자가 알 수 있는 안내로 바꿔서 던짐"""
-    import psycopg
-    from app.storage import load_result
+    from app.storage import StorageUnavailable, load_result
     try:
-        return load_result(video_id)
+        return load_result(video_id)                  # DB -> 안 되면 data/<id>/result.json (#26)
     except KeyError:
         raise HTTPException(404, "주소가 바뀌었거나 아직 만들어지지 않은 노트예요.")
-    except psycopg.OperationalError as e:              # DB 가 꺼져 있거나 주소(DATABASE_URL)가 틀림
+    except StorageUnavailable as e:                   # DB 도 안 되고 백업 파일도 없음
         # 진짜 원인은 서버 로그에만 남기고, 화면에는 사용자가 이해할 수 있는 말만 보여줌
         log.error("DB 연결 실패 (PostgreSQL 이 켜져 있는지, DATABASE_URL 이 맞는지 확인): %s", e)
         raise HTTPException(503, "잠깐 문제가 생겼어요. 잠시 후 다시 시도해 주세요.")
@@ -170,6 +199,30 @@ def _load_saved(video_id: str) -> LectureResult:
 @app.get("/lectures/{video_id}", response_class=HTMLResponse)
 def lecture(request: Request, video_id: str):
     return _render_lecture(request, _load_saved(video_id))
+
+
+# ------------------------------------------------------------ Word 다운로드 (#27)
+def _docx_response(result: LectureResult) -> FileResponse:
+    """LectureResult -> Word 파일을 만들어 다운로드로 보냄 (파일은 data/<video_id>/ 아래, git 에 안 올라감)"""
+    from app.export_docx import export_docx
+    path = export_docx(result, str(ROOT / "data" / result.meta.video_id / "lecture_notes.docx"))
+    # 받을 때 파일 이름 = 강의 제목 (파일 이름에 못 쓰는 글자 \ / : * ? " < > | 는 _ 로 바꿈)
+    name = re.sub(r'[\\/:*?"<>|]', "_", result.meta.title or result.meta.video_id).strip() or "lecture_notes"
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{name}.docx",
+    )
+
+
+@app.get("/sample/docx")
+def sample_docx():
+    return _docx_response(load_result_json(str(SAMPLE)))
+
+
+@app.get("/lectures/{video_id}/docx")
+def lecture_docx(video_id: str):
+    return _docx_response(_load_saved(video_id))      # DB 오류·없는 강의는 _load_saved 가 안내 페이지로
 
 
 @app.get("/files/{path:path}")
